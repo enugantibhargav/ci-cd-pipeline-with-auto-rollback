@@ -1,0 +1,74 @@
+name: CI/CD with Auto Rollback
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      force_health_fail:
+        description: "Set to 1 to deploy a version that intentionally fails health checks"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
+
+      - name: Set image variables
+        run: |
+          IMAGE_NAME_LC="$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE_NAME_LC=$IMAGE_NAME_LC" >> "$GITHUB_ENV"
+          echo "IMAGE_URI=$REGISTRY/$IMAGE_NAME_LC:${{ github.sha }}" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            -t "$IMAGE_URI" \
+            -t "$REGISTRY/$IMAGE_NAME_LC:latest" \
+            .
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE_URI"
+          docker push "$REGISTRY/$IMAGE_NAME_LC:latest"
+
+      - name: Prepare SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Copy deployment scripts
+        run: |
+          ssh -i ~/.ssh/ec2_key "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" "sudo mkdir -p /opt/cicd-demo/scripts && sudo chown -R ${{ secrets.EC2_USER }}:${{ secrets.EC2_USER }} /opt/cicd-demo"
+          scp -i ~/.ssh/ec2_key scripts/*.sh "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:/opt/cicd-demo/scripts/"
+          ssh -i ~/.ssh/ec2_key "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" "chmod +x /opt/cicd-demo/scripts/*.sh"
+
+      - name: Deploy to EC2
+        env:
+          VERSION: ${{ github.sha }}
+          FORCE_HEALTH_FAIL: ${{ github.event.inputs.force_health_fail || '0' }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          ssh -i ~/.ssh/ec2_key "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "REGISTRY='$REGISTRY' REGISTRY_USERNAME='$REGISTRY_USERNAME' REGISTRY_TOKEN='$REGISTRY_TOKEN' IMAGE='$IMAGE_URI' VERSION='$VERSION' FORCE_HEALTH_FAIL='$FORCE_HEALTH_FAIL' /opt/cicd-demo/scripts/deploy.sh"
