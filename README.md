@@ -63,6 +63,7 @@ flowchart LR
 - [Architecture](docs/architecture.md) explains the blue/green EC2 deployment flow.
 - [Architecture decisions](docs/decisions.md) records why the project uses GitHub Actions, Docker, Nginx, and health checks.
 - [Deployment runbook](docs/deployment-runbook.md) gives setup, deployment, rollback, and troubleshooting steps.
+- [Publish guide](docs/publish-to-github.md) shows the exact commands to create the public GitHub repository.
 - [Demo video scripts](demos/README.md) provide recording plans for a project walkthrough, successful deployment, and rollback demo.
 - [LinkedIn post drafts](social/linkedin-posts.md) help explain the learning publicly.
 
